@@ -73,8 +73,79 @@ big_df$year <- as.integer(big_df$year)
 ## and the static annual one
 
 water_dat <- monthly %>%
-  left_join(big_df, by = c("lclty_d", "year"))
+  left_join(big_df, by = c("lclty_d", "year")) %>%
+  filter(!is.na(water_frac))
+
+## now let's add the precip data
+precip <- readRDS("Data/for_analysis/precip_ebird.RDS") %>%
+  mutate(year = year(date),
+         month = month(date))
+
+# need to remove the 'date' column because we already have it in ebird df
+precip <- precip[, c(1, 3:5)]
+
+## and now do a join with the eBird data so we have everythign we need in a single dataframe
+
+water_dat <- water_dat %>%
+  left_join(precip, by = c("lclty_d", "month", "year"))
+
+
+
+## creating a WOST seasons dataframe for summarizing data
+## seasonally
+seasons <- data.frame(month = c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
+                      season = c("breeding", "breeding", "breeding", 
+                                 "post-breeding migration","post-breeding migration", "post-breeding migration", 
+                                 "non-breeding", "non-breeding", 
+                                 "non-breeding", "pre-breeding migration", "pre-breeding migration", 
+                                 "breeding"))
+
+water_dat <- water_dat %>%
+  left_join(seasons, by = "month")
+
+# monthly average whole time series
+avg_env_entire <- water_dat %>%
+  group_by(lclty_d) %>%
+  summarize(avg_water_cover = mean(water_frac),
+            avg_precip = mean(precip_mean),
+            sd_water = sd(water_frac),
+            sd_precip = sd(precip_mean))
+
+## monthly averages seasonally whole time series
+avg_seasonal <- water_dat %>%
+  group_by(lclty_d, season) %>%
+  summarize(avg_seas_water_cover = mean(water_frac),
+            avg_seas_precip = mean(precip_mean),
+            sd_seas_water = sd(water_frac),
+            sd_seas_precip = sd(precip_mean))
+
+# calculate how every monthly covaraite changed comapred to that locality_ids global average
+ebird_export <- water_dat %>%
+  left_join(avg_env_entire, by = "lclty_d") %>%
+  mutate(water_diff = (water_frac - avg_water_cover)/sd_water,
+         precip_diff = (precip_mean - avg_precip)/sd_precip)
+
+# calculate how every monthly covariate changed compared to the global seasonal average
+# i.e., how wet was this summer comapred to all available summers
+ebird_export <- ebird_export %>%
+  left_join(avg_seasonal, by = c("lclty_d", "season")) %>%
+  mutate(seas_diff_water = (avg_seas_water_cover - water_frac)/sd_seas_water,
+         seas_diff_precip = (avg_seas_precip - precip_mean)/sd_seas_precip)
+
+# We need to remove possible checklists where we can't get any of the land cover due to cloud cover
+# being too high. 
+ebird_export<- ebird_export %>%
+  filter(valid_frac > 0.75)
+
 
 ## now let's save this
 
-saveRDS(water_dat, "Data/landcover_dat/combined_monthly_water_GEE.RDS")
+saveRDS(ebird_export, "Data/landcover_dat/combined_monthly_water_GEE.RDS")
+
+## now let's just take a look at these
+## so this looks right visually, there's a strong seasonal change in water at individual localities
+ebird_export %>%
+  filter(!is.na(water_diff)) %>%
+  ggplot(aes(x = date, y = water_diff, group = lclty_d)) +
+  geom_point() +
+  geom_line()
