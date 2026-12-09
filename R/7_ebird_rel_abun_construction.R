@@ -128,7 +128,7 @@ mesh_new <- fm_mesh_2d_inla(
 plot(mesh_new)
 
 
-# there are Xs in teh count column
+# there are Xs in the count column
 vars <- c("count", "season", "mean_dur","seas_diff_temp" ,"seas_diff_water", "water_diff", "n_check", "X", "Y", "year")
 colSums(is.na(dat[, vars]))                 # which column has the NAs
 dat_fit <- dat[complete.cases(dat[, vars]), ]
@@ -217,6 +217,8 @@ fit0 <- tinyVAST(
 
 fit0
 
+saveRDS(fit0, "Outputs/fit0.RDS")
+
 sanity(fit0)
 
 
@@ -227,7 +229,12 @@ res <- DHARMa::createDHARMa(simulatedResponse = sim,
                             observedResponse = dat_fit$count,
                             fittedPredictedResponse = fitted(fit0))
 
+
+png(filename = "Outputs/plot0.png")
+
 plot(res)
+
+dev.off()
 
 ### it looks like this model still hasen't converged
 ### let's use a starting point from the model output though
@@ -257,3 +264,23 @@ fit1 <- tinyVAST(
   time_column = "season_year_integer",
   variable_column = "bcr"
 )
+
+
+saveRDS(fit1, "Outputs/fit1.RDS")
+
+sanity(fit1)
+
+
+sim_1 <- simulate(fit1, 
+                nsim = 100)
+
+res_1 <- DHARMa::createDHARMa(simulatedResponse = sim_1, 
+                            observedResponse = dat_fit$count,
+                            fittedPredictedResponse = fitted(fit1))
+
+
+png(filename = "Outputs/plot1.png")
+
+plot(res_1)
+
+dev.off()
