@@ -106,7 +106,7 @@ ebird_ss_full <- ebird_ss %>%
 ## now let's just grab the variables we know we'll need
 ## tinyVAST needs a 'var' column, that evetnaully will contian more than one species name
 dat <- ebird_ss_full %>%
-  select(locality_id, bcr, season, lon, lat, year, month, count, water_diff, seas_diff_water, mean_dur, n_check, mean_dist, cell)
+  select(locality_id, bcr, season, lon, lat, year, month, count, seas_diff_temp, precip_mean, water_diff, seas_diff_water, mean_dur, n_check, mean_dist, cell)
 
 
 # we need to convert everything to UTMs for the spatial piece of the model
@@ -129,7 +129,7 @@ plot(mesh_new)
 
 
 # there are Xs in teh count column
-vars <- c("count", "season", "mean_dur","seas_diff_water", "water_diff", "n_check", "X", "Y", "year")
+vars <- c("count", "season", "mean_dur","seas_diff_temp" ,"seas_diff_water", "water_diff", "n_check", "X", "Y", "year")
 colSums(is.na(dat[, vars]))                 # which column has the NAs
 dat_fit <- dat[complete.cases(dat[, vars]), ]
 nrow(dat_fit)
@@ -138,6 +138,7 @@ nrow(dat_fit)
 dat_fit$water_diff <- as.numeric(scale(dat_fit$water_diff))
 dat_fit$mean_dur  <- as.numeric(scale(dat_fit$mean_dur))
 dat_fit$seas_diff_water <- as.numeric(scale(dat_fit$seas_diff_water))
+dat_fit$seas_diff_temp <- as.numeric(scale(dat_fit$seas_diff_temp))
 dat_fit$season <- factor(dat_fit$season,
                          levels = c("breeding", "post-breeding migration",
                                     "non-breeding", "pre-breeding migration"))
@@ -196,20 +197,22 @@ dat_fit <- droplevels(dat_fit)
 
 # first fit with water diff scaled at the locality_id, across all measures of that locality_id
 fit0 <- tinyVAST(
-  formula = count ~ 0 + season + s(seas_diff_water, k = 6) + offset(log(n_check)),
+  formula = count ~ 0 + s(seas_diff_temp, k = 6) + bcr + offset(log(n_check)),
   data = dat_fit, family = delta_lognormal(),
   spatial_domain = mesh_new, 
   space_columns = c("X", "Y"),
   time_column = "season_year_integer",
   variable_column = "bcr",
-  spacetime_term  = "
-    26 -> 26, 1, ar_t_season
-    31 -> 31, 1, ar_t_season
-    37 -> 37, 1, ar_t_season
-    27 -> 27, 1, ar_t_season
-    27 -> 31, 1, ar_t_season
-    31 -> 26, 1, ar_t_season
-  "
+  spacetime_term = "
+      27 -> 27, 1, ar_t_season
+      31 -> 31, 1, ar_t_season
+      26 -> 26, 1, ar_t_season
+      27 -> 27, 4, ar_4_year
+      31 -> 31, 4, ar_4_year
+      26 -> 26, 4, ar_4_year",
+  control = tinyVASTcontrol(
+    opt_loops = 3,
+    newton_loops = 1)
 )
 
 fit0
@@ -226,196 +229,31 @@ res <- DHARMa::createDHARMa(simulatedResponse = sim,
 
 plot(res)
 
-plot_predictions(fit0,
-                 condition = "water_diff",
-                 newdata = datagrid(
-                   water_diff = seq(min(dat_fit$water_diff),
-                                    max(dat_fit$water_diff),
-                                    length.out = 200),
-                   n_check    = median(dat_fit$n_check),
-                   season     = names(which.max(table(dat_fit$season)))
-                 ))
+### it looks like this model still hasen't converged
+### let's use a starting point from the model output though
+### since the runtime is about 4 hours
 
+start_par <- fit0$internal$parlist
 
-# 1. Build prediction grid varying only water_diff
-grid <- data.frame(
-  water_diff       = seq(min(dat_fit$water_diff),
-                         max(dat_fit$water_diff),
-                         length.out = 200),
-  n_check          = median(dat_fit$n_check),
-  season           = names(which.max(table(dat_fit$season))),
-  season_year_integer = median(dat_fit$season_year_integer),
-  bcr              = dat_fit$bcr[1],          # any single valid bcr value
-  X                = mean(dat_fit$X),
-  Y                = mean(dat_fit$Y)
-)
-
-# 2. Predict with standard errors
-pred <- predict(fit0,
-                newdata = grid,
-                se.fit  = TRUE)
-str(pred)
-
-# 3. Build a plot-ready data frame
-#    predict() on a delta model may return a list with $est and $se,
-#    adjust column names if needed after inspecting str(pred)
-plot_df <- data.frame(
-  water_diff = grid$water_diff,
-  estimate   = pred$fit,
-  se        = as.vector(pred$se.fit)) %>%
-  mutate(
-  lwr        = estimate - 1.96 * se,
-  upr        = estimate + 1.96 * se
-)
-
-# 4. Plot
-ggplot(plot_df, aes(x = water_diff, y = estimate)) +
-  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.2) +
-  geom_line(colour = "#2c7fb8", linewidth = 1) +
-  labs(x = "water_diff",
-       y = "Predicted count",
-       title = "Marginal effect of s(water_diff)") +
-  theme_minimal()
-
-############ ONE BCR AT A TIME ##################
-## just try one bcr region at a time
-## and build the model
-dat_fit_cp <- dat_fit %>%
-  filter(bcr == 26)
-
-
-
-# second fit with water diff scaled at the locality_id, across all months in that season (i.e., all breeding, how wet)
 fit1 <- tinyVAST(
-  formula = count ~ 0 + season + s(seas_diff_water, k = 4) +  offset(log(n_check)),
-  data = dat_fit_cp, family = nbinom2(),
-  spatial_domain = mesh_26, 
+  formula = count ~ 0 + s(seas_diff_temp, k = 6) + bcr + offset(log(n_check)),
+  data = dat_fit,
+  spacetime_term = "27 -> 27, 1, ar_t_season
+      31 -> 31, 1, ar_t_season
+      26 -> 26, 1, ar_t_season
+      27 -> 27, 4, ar_4_year
+      31 -> 31, 4, ar_4_year
+      26 -> 26, 4, ar_4_year",
+  family = nbinom2(),
+  spatial_domain = mesh_new,
+  control = tinyVASTcontrol(
+    opt_loops = 2,
+    newton_loops = 1,
+    eval.max = 10000,
+    iter.max = 10000,
+    tmb_par = start_par,
+    profile = c("alpha_j")),
   space_columns = c("X", "Y"),
-  time_column = "season_year_integer", 
-  variable_column = "var"
+  time_column = "season_year_integer",
+  variable_column = "bcr"
 )
-
-fit1
-
-sanity(fit1)
-
-# Summarize output
-Summary <- summary(fit1, what="spacetime_term")
-knitr::kable( Summary, digits=3)
-
-
-# gridding for the prediction surface
-wd <- seq(quantile(dat_fit_cp$seas_diff_water, 0.01),
-          quantile(dat_fit_cp$seas_diff_water, 0.99), length.out = 100)
-
-ti <- dat_fit_cp |>
-  dplyr::filter(season == "breeding", year == max(year)) |>
-  dplyr::pull(season_year_integer) |>
-  unique()
-ti  
-
-
-nd <- data.frame(
-  seas_diff_water = wd,
-  season  = factor("breeding", levels = levels(dat_fit_cp$season)),
-  n_check = 1,
-  X = median(dat_fit_cp$X), Y = median(dat_fit_cp$Y),
-  year = max(dat_fit_cp$year),
-  var = "WOST",
-  season_year_integer = ti
-)
-
-
-str(nd)
-
-# prediction for an average checklist 
-nd$pred <- predict(fit1, newdata = nd, type = "response")
-
-# plot
-ggplot(nd, aes(seas_diff_water, pred)) +
-  geom_line(linewidth = 1) +
-  labs(x = "Water difference (scaled)", y = "Expected detections per checklist") +
-  theme_bw()
-
-
-
-##### PENNINSULAR FLORIDA ########
-## just try one bcr region at a time
-## and build the model
-dat_fit_fl <- dat_fit %>%
-  filter(bcr == 31)
-
-# second fit with water diff scaled at the locality_id, across all months in that season (i.e., all breeding, how wet)
-fit2 <- tinyVAST(
-  formula = count ~ 0 + season + s(seas_diff_water, k = 4) + offset(log(n_check)),
-  data = dat_fit_fl, family = nbinom2(),
-  spatial_domain = mesh, 
-  space_columns = c("X", "Y"),
-  spatial_varying = ~season,
-  time_column = "season_year_integer", 
-  variable_column = "var",
-  spacetime_term = "WOST -> WOST, 1, ar_t_season"
-)
-
-fit2
-
-sanity(fit2)
-
-# Summarize output
-Summary <- summary(fit2, what="spacetime_term")
-knitr::kable( Summary, digits=3)
-
-
-# gridding for the prediction surface
-wd_fl <- seq(quantile(dat_fit_fl$seas_diff_water, 0.01),
-          quantile(dat_fit_fl$seas_diff_water, 0.99), length.out = 100)
-
-ti_fl <- dat_fit_fl |>
-  dplyr::filter(season == "breeding", year == max(year)) |>
-  dplyr::pull(season_year_integer) |>
-  unique()
-
-ti_fl  
-
-
-nd_fl <- data.frame(
-  seas_diff_water = wd_fl,
-  season  = factor("breeding", levels = levels(dat_fit_fl$season)),
-  n_check = 1,
-  X = median(dat_fit_fl$X), Y = median(dat_fit_fl$Y),
-  year = max(dat_fit_fl$year),
-  var = "WOST",
-  season_year_integer = ti
-)
-
-
-str(nd)
-
-# prediction for an average checklist 
-nd_fl$pred <- predict(fit2, newdata = nd_fl, type = "response")
-
-# plot
-ggplot(nd_fl, aes(seas_diff_water, pred)) +
-  geom_line(linewidth = 1) +
-  labs(x = "Water difference (scaled)", y = "Expected detections per checklist") +
-  theme_bw()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

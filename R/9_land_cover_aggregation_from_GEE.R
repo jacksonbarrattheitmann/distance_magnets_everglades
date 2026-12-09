@@ -77,12 +77,12 @@ water_dat <- monthly %>%
   filter(!is.na(water_frac))
 
 ## now let's add the precip data
-precip <- readRDS("Data/for_analysis/precip_ebird.RDS") %>%
+precip <- readRDS("Data/for_analysis/temp_precip_ebird.RDS") %>%
   mutate(year = year(date),
          month = month(date))
 
 # need to remove the 'date' column because we already have it in ebird df
-precip <- precip[, c(1, 3:5)]
+precip <- precip[, c(1, 3:6)]
 
 ## and now do a join with the eBird data so we have everythign we need in a single dataframe
 
@@ -109,7 +109,9 @@ avg_env_entire <- water_dat %>%
   summarize(avg_water_cover = mean(water_frac),
             avg_precip = mean(precip_mean),
             sd_water = sd(water_frac),
-            sd_precip = sd(precip_mean))
+            sd_precip = sd(precip_mean),
+            avg_temp = mean(t_mean),
+            sd_temp = sd(t_mean))
 
 ## monthly averages seasonally whole time series
 avg_seasonal <- water_dat %>%
@@ -117,20 +119,25 @@ avg_seasonal <- water_dat %>%
   summarize(avg_seas_water_cover = mean(water_frac),
             avg_seas_precip = mean(precip_mean),
             sd_seas_water = sd(water_frac),
-            sd_seas_precip = sd(precip_mean))
+            sd_seas_precip = sd(precip_mean),
+            avg_seas_temp = mean(t_mean),
+            sd_seas_temp = sd(t_mean))
 
 # calculate how every monthly covaraite changed comapred to that locality_ids global average
 ebird_export <- water_dat %>%
   left_join(avg_env_entire, by = "lclty_d") %>%
   mutate(water_diff = (water_frac - avg_water_cover)/sd_water,
-         precip_diff = (precip_mean - avg_precip)/sd_precip)
+         precip_diff = (precip_mean - avg_precip)/sd_precip,
+         temp_diff = (t_mean = avg_temp)/sd_temp
+         )
 
 # calculate how every monthly covariate changed compared to the global seasonal average
 # i.e., how wet was this summer comapred to all available summers
 ebird_export <- ebird_export %>%
   left_join(avg_seasonal, by = c("lclty_d", "season")) %>%
-  mutate(seas_diff_water = (avg_seas_water_cover - water_frac)/sd_seas_water,
-         seas_diff_precip = (avg_seas_precip - precip_mean)/sd_seas_precip)
+  mutate(seas_diff_water = (water_frac - avg_seas_water_cover)/sd_seas_water,
+         seas_diff_precip = (precip_mean - avg_seas_precip)/sd_seas_precip,
+         seas_diff_temp = (t_mean - avg_seas_temp)/sd_seas_temp)
 
 # We need to remove possible checklists where we can't get any of the land cover due to cloud cover
 # being too high. 
